@@ -1,5 +1,10 @@
 #pragma once
 
+// CUDA 12.8's NVTX 3 headers call _wgetenv from nvtxInit.h without including <stdlib.h>,
+// which MSVC rejects (C3861). Pull the C library in first so every translation unit that
+// includes NVTX compiles.
+#include <cstdlib>
+
 #include <nvtx3/nvToolsExt.h>
 
 #include <array>
