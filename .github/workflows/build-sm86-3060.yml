@@ -1,0 +1,80 @@
+name: build-sm86-3060
+
+# NInfer (ninfer-windows lineage) ported to sm_86 / 28 SM — RTX 3060 GA106, Windows x64, CUDA 12.8
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: sm_86 / 28 SM / CUDA 12.8
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install CUDA 12.8
+        shell: pwsh
+        run: |
+          choco install cuda --version=12.8.1.572 -y --no-progress
+          $cuda = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8'
+          if (-not (Test-Path "$cuda\bin\nvcc.exe")) { throw "Missing nvcc at $cuda" }
+          & "$cuda\bin\nvcc.exe" --version
+
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure (sm_86 / 28 SM / no media / no vcpkg)
+        shell: pwsh
+        run: |
+          if (-not $env:INCLUDE) { throw "MSVC INCLUDE not set" }
+          $env:PATH = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin;' + $env:PATH
+          $env:CUDAToolkit_ROOT = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8'
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_CUDA_ARCHITECTURES=86 `
+            -DNINFER_ALLOW_UNQUALIFIED_ARCH=ON `
+            -DNINFER_TARGET_SM_COUNT=28 `
+            -DNINFER_WITH_MEDIA=OFF `
+            -DNINFER_WITH_REMOTE_FETCH=OFF `
+            -DNINFER_BUILD_APPS=ON `
+            -DBUILD_TESTING=OFF `
+            -DNINFER_BUILD_BENCHMARKS=OFF
+          if ($LASTEXITCODE -ne 0) { throw "configure failed: $LASTEXITCODE" }
+
+      - name: Build ninfer-serve
+        shell: pwsh
+        run: |
+          $env:PATH = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin;' + $env:PATH
+          cmake --build build -j 4 --target ninfer-serve
+          if ($LASTEXITCODE -ne 0) { throw "build failed: $LASTEXITCODE" }
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $env:PATH = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin;' + $env:PATH
+          $help = & build\apps\ninfer-serve.exe --help
+          if ($LASTEXITCODE -ne 0) { throw "ninfer-serve --help failed" }
+          ($help | Select-Object -First 2) -join "`n"
+
+      - name: Collect
+        shell: pwsh
+        run: |
+          $cuda = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin'
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item build\apps\ninfer-serve.exe out\
+          Get-ChildItem $cuda -Filter 'cudart64_*.dll'   | Copy-Item -Destination out -ErrorAction SilentlyContinue
+          Get-ChildItem $cuda -Filter 'cublas64_*.dll'   | Copy-Item -Destination out -ErrorAction SilentlyContinue
+          Get-ChildItem $cuda -Filter 'cublasLt64_*.dll' | Copy-Item -Destination out -ErrorAction SilentlyContinue
+          Get-ChildItem out | Select-Object Name, Length | Format-Table -AutoSize | Out-String
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ninfer-sm86-3060-cuda128
+          path: out/*
+          if-no-files-found: error
+          retention-days: 5
